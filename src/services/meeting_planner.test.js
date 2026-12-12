@@ -74,3 +74,46 @@ test('chat uses the same private gateway and returns a reply', async () => {
   expect(payload.format).toBeUndefined();
   expect(payload.options).toEqual({ num_ctx: 8192, num_predict: 220 });
 });
+
+test('research passes verified source links to the model and returns them separately', async () => {
+  global.fetch
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ query: { search: [{
+        pageid: 522597,
+        title: 'Quản lý dự án',
+        snippet: 'Các <span class="searchmatch">công việc</span> có kế hoạch &amp; nguồn lực.',
+      }] } }),
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ message: { content: 'Có thể chia việc theo mốc [1].' } }),
+    });
+
+  const result = await chatMeetingAssistant({
+    messages: [{ role: 'user', content: 'Tìm nguồn về quản lý dự án' }],
+    research: true,
+  });
+  expect(result.sources).toEqual([{
+    title: 'Quản lý dự án',
+    url: 'https://vi.wikipedia.org/?curid=522597',
+    extract: 'Các công việc có kế hoạch & nguồn lực.',
+  }]);
+  expect(String(global.fetch.mock.calls[0][0])).toContain('vi.wikipedia.org/w/api.php');
+  const payload = JSON.parse(global.fetch.mock.calls[1][1].body);
+  expect(payload.messages[1].content).toContain('https://vi.wikipedia.org/?curid=522597');
+});
+
+test('research failure does not invent source links', async () => {
+  global.fetch
+    .mockRejectedValueOnce(new Error('Source index down'))
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ message: { content: 'Tôi chưa xác minh được nguồn.' } }),
+    });
+  const result = await chatMeetingAssistant({
+    messages: [{ role: 'user', content: 'Nguồn ở đâu?' }],
+    research: true,
+  });
+  expect(result.sources).toEqual([]);
+});

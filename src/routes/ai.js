@@ -34,8 +34,9 @@ router.post('/meeting-plan', authenticateToken, validateBoardInput, requireBoard
 }));
 
 router.post('/assistant/chat', authenticateToken, validateBoardInput, requireBoardView, asyncHandler(async (req, res) => {
-  const { messages, language = 'vi' } = req.body;
+  const { messages, language = 'vi', research = false } = req.body;
   if (!Array.isArray(messages) || messages.length < 1 || messages.length > 20 ||
+      typeof research !== 'boolean' ||
       messages[messages.length - 1]?.role !== 'user' ||
       messages.some(item => !item || !['user', 'assistant'].includes(item.role) ||
         typeof item.content !== 'string' || !item.content.trim() || item.content.length > 10000) ||
@@ -45,6 +46,7 @@ router.post('/assistant/chat', authenticateToken, validateBoardInput, requireBoa
   const result = await chatMeetingAssistant({
     messages: messages.map(item => ({ role: item.role, content: item.content.trim() })),
     language,
+    ...(research ? { research: true } : {}),
   });
   res.json(result);
 }));

@@ -91,3 +91,13 @@ test('chat needs board access and sends validated messages', async () => {
   expect(await response.json()).toEqual({ reply: 'Bắt đầu với bản demo.' });
   expect(chatMeetingAssistant).toHaveBeenCalledWith({ messages: [{ role: 'user', content: 'Bắt đầu thế nào?' }], language: 'vi' });
 });
+
+test('research is available only after board authorization', async () => {
+  const messages = [{ role: 'user', content: 'Tìm nguồn quản lý dự án' }];
+  const denied = await post({ board_id: '00000000-0000-0000-0000-000000000002', messages, research: true }, token, '/ai/assistant/chat');
+  expect(denied.status).toBe(403);
+  expect(chatMeetingAssistant).not.toHaveBeenCalled();
+  const response = await post({ board_id: '00000000-0000-0000-0000-000000000001', messages, research: true }, token, '/ai/assistant/chat');
+  expect(response.status).toBe(200);
+  expect(chatMeetingAssistant).toHaveBeenCalledWith({ messages, language: 'vi', research: true });
+});

@@ -136,7 +136,13 @@ the idea states a decision already made.
 ```
 
 The last message must be from `user`; at most 20 messages are accepted.
-The response is `{ "reply": "..." }`. The client owns chat history and
+The response is `{ "reply": "..." }`. Set `research: true` to search up to
+three public Wikipedia articles for the latest question. The response then
+also contains `sources` with `title`, `url`, and a short `extract`. The API
+provides these source snippets to the model as reference data and returns
+the verified links separately, so the client can display them. Source lookup
+has a five-second timeout; if it fails, chat still responds with an empty
+`sources` list. The client owns chat history and
 sends the recent messages on each turn. This server does not record audio or
 produce a transcript. Errors use the API's normal JSON shape: 400 invalid input, 401
 missing JWT, 403 no board access, 503 AI unavailable, or 502 invalid AI output.
