@@ -1,0 +1,20 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama-data:/root/.ollama
+    restart: unless-stopped
+  gateway:
+    build: .
+    environment:
+      PORT: "8080"
+      OLLAMA_URL: http://ollama:11434
+      MEETING_AI_MODEL: ${MEETING_AI_MODEL:?required}
+      MEETING_AI_TOKEN: ${MEETING_AI_TOKEN:?required}
+    ports:
+      - "8080:8080"
+    depends_on:
+      - ollama
+    restart: unless-stopped
+volumes:
+  ollama-data:

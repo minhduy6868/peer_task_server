@@ -17,7 +17,7 @@ Client: [peer_task_client](https://github.com/minhduy6868/peer_task_client).
 
 ## Server làm gì / không làm gì
 
-**Làm:** JWT, CRUD workspace/board/task, invite, permission, lưu `board_operations`, relay WebRTC signal, proxy Ollama tại `/ai/*`.
+**Làm:** JWT, CRUD workspace/board/task, invite, permission, lưu `board_operations`, relay WebRTC signal, proxy Ollama tại `/ai/*`, và lập kế hoạch cuộc họp qua [AI EC2 riêng](services/meeting-ai/README.md).
 
 **Không:** prefix `/api`. Không render canvas. Không relay toàn bộ board qua Socket.IO (chỉ SDP/ICE + room).
 

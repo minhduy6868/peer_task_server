@@ -1,9 +1,53 @@
 const express = require('express');
 const { sendError } = require('../middleware/errorHandler');
+const { AppError, asyncHandler } = require('../middleware/errorHandler');
+const { authenticateToken } = require('../middleware/auth');
+const { requireBoardView } = require('../middleware/permissions');
+const { createMeetingPlan, chatMeetingAssistant } = require('../services/meeting_planner');
 const router = express.Router();
 
 // Ollama URL (local)
 const OLLAMA_URL = process.env.OLLAMA_URL || 'http://localhost:11434';
+
+// A transcript can be sent repeatedly as a meeting progresses. Results are
+// suggestions only; creating tasks still goes through the existing task API.
+function validateBoardInput(req, res, next) {
+  const { board_id: boardId, language = 'vi' } = req.body || {};
+  if (typeof boardId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(boardId) ||
+      !['vi', 'en'].includes(language)) {
+    return next(new AppError('Invalid board_id or language', 400, 'VALIDATION_ERROR'));
+  }
+  req.body.boardId = boardId;
+  next();
+}
+
+router.post('/meeting-plan', authenticateToken, validateBoardInput, requireBoardView, asyncHandler(async (req, res) => {
+  const { transcript, idea, language = 'vi' } = req.body;
+  const source = typeof idea === 'string' && idea.trim() ? 'idea' : 'transcript';
+  const text = source === 'idea' ? idea : transcript;
+  if ((idea !== undefined && transcript !== undefined) ||
+      typeof text !== 'string' || !text.trim() || text.length > 50000) {
+    throw new AppError('Provide idea or transcript (max 50000 characters)', 400, 'VALIDATION_ERROR');
+  }
+  const plan = await createMeetingPlan({ text: text.trim(), source, language });
+  res.json(plan);
+}));
+
+router.post('/assistant/chat', authenticateToken, validateBoardInput, requireBoardView, asyncHandler(async (req, res) => {
+  const { messages, language = 'vi' } = req.body;
+  if (!Array.isArray(messages) || messages.length < 1 || messages.length > 20 ||
+      messages[messages.length - 1]?.role !== 'user' ||
+      messages.some(item => !item || !['user', 'assistant'].includes(item.role) ||
+        typeof item.content !== 'string' || !item.content.trim() || item.content.length > 10000) ||
+      messages.reduce((length, item) => length + item.content.length, 0) > 50000) {
+    throw new AppError('Invalid chat messages', 400, 'VALIDATION_ERROR');
+  }
+  const result = await chatMeetingAssistant({
+    messages: messages.map(item => ({ role: item.role, content: item.content.trim() })),
+    language,
+  });
+  res.json(result);
+}));
 
 /**
  * AI Proxy Routes

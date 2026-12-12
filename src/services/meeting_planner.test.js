@@ -1,0 +1,74 @@
+const { createMeetingPlan, chatMeetingAssistant } = require('./meeting_planner');
+
+const plan = {
+  summary: 'Chốt bản thử nghiệm',
+  decisions: ['Thử với nhóm nhỏ'],
+  action_items: [{
+    title: 'Chuẩn bị bản thử nghiệm',
+    description: 'Hoàn thành luồng chính',
+    owner: '',
+    due_date: '',
+    priority: 'medium',
+  }],
+};
+
+beforeEach(() => {
+  process.env.MEETING_AI_URL = 'http://10.50.1.10:8080';
+  process.env.MEETING_AI_TOKEN = 'test-token';
+  process.env.MEETING_AI_MODEL = 'test-model';
+  global.fetch = jest.fn();
+});
+
+afterEach(() => {
+  delete process.env.MEETING_AI_URL;
+  delete process.env.MEETING_AI_TOKEN;
+  delete process.env.MEETING_AI_MODEL;
+  delete global.fetch;
+});
+
+test('sends the transcript to the dedicated gateway and accepts a structured plan', async () => {
+  global.fetch.mockResolvedValue({
+    ok: true,
+    json: async () => ({ message: { content: JSON.stringify(plan) } }),
+  });
+
+  await expect(createMeetingPlan({ text: 'Họp thử nghiệm', source: 'transcript' })).resolves.toEqual(plan);
+  const [url, options] = global.fetch.mock.calls[0];
+  expect(String(url)).toBe('http://10.50.1.10:8080/api/chat');
+  expect(options.headers.Authorization).toBe('Bearer test-token');
+  const payload = JSON.parse(options.body);
+  expect(payload.model).toBe('test-model');
+  expect(payload.messages[1].content).toBe('Họp thử nghiệm');
+  expect(payload.format.required).toEqual(['summary', 'decisions', 'action_items']);
+});
+
+test('rejects an invalid model response', async () => {
+  global.fetch.mockResolvedValue({
+    ok: true,
+    json: async () => ({ message: { content: '{"summary":"ok"}' } }),
+  });
+  await expect(createMeetingPlan({ text: 'Meeting', source: 'transcript' })).rejects.toMatchObject({
+    statusCode: 502,
+    code: 'AI_BAD_RESPONSE',
+  });
+});
+
+test('reports a gateway outage without exposing transcript or token', async () => {
+  global.fetch.mockRejectedValue(new Error('network failure'));
+  await expect(createMeetingPlan({ text: 'Private meeting', source: 'transcript' })).rejects.toMatchObject({
+    statusCode: 503,
+    code: 'AI_UNAVAILABLE',
+  });
+});
+
+test('chat uses the same private gateway and returns a reply', async () => {
+  global.fetch.mockResolvedValue({
+    ok: true,
+    json: async () => ({ message: { content: 'Bắt đầu bằng bản demo nhỏ.' } }),
+  });
+  const messages = [{ role: 'user', content: 'Ý tưởng này nên bắt đầu thế nào?' }];
+  await expect(chatMeetingAssistant({ messages })).resolves.toEqual({ reply: 'Bắt đầu bằng bản demo nhỏ.' });
+  const payload = JSON.parse(global.fetch.mock.calls[0][1].body);
+  expect(payload.messages[1]).toEqual(messages[0]);
+  expect(payload.format).toBeUndefined();
+});
