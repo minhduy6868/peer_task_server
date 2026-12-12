@@ -1,0 +1,23 @@
+name: manage Tunnel origin
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Inspect or route the API Tunnel directly to the K3s Service
+        type: choice
+        options: [inspect, switch]
+        default: inspect
+        required: true
+
+jobs:
+  tunnel:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect or update the PeerTask Tunnel origin
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python3 scripts/manage_tunnel_origin.py '${{ inputs.mode }}'
