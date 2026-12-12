@@ -54,6 +54,8 @@ def healthy():
 
 
 def main():
+    if not os.environ.get('CLOUDFLARE_API_TOKEN'):
+        raise RuntimeError('Add CLOUDFLARE_TUNNEL_API_TOKEN with Cloudflare Tunnel Write permission')
     mode = sys.argv[1]
     config = cloudflare('GET')['config']
     current = target_rule(config)['service']

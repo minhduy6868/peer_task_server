@@ -62,7 +62,7 @@ kubectl -n peertask create secret generic peertask-api \
   --from-literal=ADMIN_SECRET=''
 ```
 
-4. Cloudflare Zero Trust → Tunnel (remotely managed). Public hostname `api.peertask.24now.space` hiện đi qua cổng 3000 của node. Deployment API dùng `hostPort: 3000` để chuyển lưu lượng đó vào pod K3s; Service `ClusterIP` vẫn dùng cho truy cập trong cluster. Khi cấu hình lại Tunnel, có thể trỏ thẳng tới Service:
+4. Cloudflare Zero Trust → Tunnel (remotely managed). Public hostname `api.peertask.24now.space` hiện đi qua cổng 3000 công khai của EC2. Deployment API dùng `hostPort: 3000` để chuyển lưu lượng đó vào pod K3s; Service `ClusterIP` vẫn dùng cho truy cập trong cluster. Chuyển origin Tunnel sang Service sau khi cấp GitHub secret `CLOUDFLARE_TUNNEL_API_TOKEN` với quyền Cloudflare Tunnel Write và chạy workflow `manage Tunnel origin` ở chế độ `switch`:
 
 ```text
 http://peertask-api.peertask.svc.cluster.local:3000
@@ -73,7 +73,7 @@ kubectl -n peertask create secret generic peertask-tunnel \
   --from-literal=TUNNEL_TOKEN='paste-the-tunnel-token'
 ```
 
-Tunnel chuyển WebSocket. TLS dừng ở Cloudflare. Security group không mở cổng 3000 ra internet.
+Sau khi `/health` vẫn trả 200 qua origin mới, xóa rule `3000/tcp` từ `0.0.0.0/0` trong security group. Khi đó có thể bỏ `hostPort` khỏi Deployment. Tunnel chuyển WebSocket và TLS dừng ở Cloudflare.
 
 5. Apply và đợi pod API:
 

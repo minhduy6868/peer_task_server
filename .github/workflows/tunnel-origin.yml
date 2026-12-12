@@ -19,5 +19,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Inspect or update the PeerTask Tunnel origin
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_API_TOKEN }}
         run: python3 scripts/manage_tunnel_origin.py '${{ inputs.mode }}'
