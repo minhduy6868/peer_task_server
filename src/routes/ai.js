@@ -3,7 +3,8 @@ const { sendError } = require('../middleware/errorHandler');
 const { AppError, asyncHandler } = require('../middleware/errorHandler');
 const { authenticateToken } = require('../middleware/auth');
 const { requireBoardView } = require('../middleware/permissions');
-const { createMeetingPlan, chatMeetingAssistant } = require('../services/meeting_planner');
+const { createMeetingPlan, chatMeetingAssistant, streamMeetingAssistant } = require('../services/meeting_planner');
+const { loadBoardContextText } = require('../services/meeting_context');
 const router = express.Router();
 
 // Ollama URL (local)
@@ -21,20 +22,8 @@ function validateBoardInput(req, res, next) {
   next();
 }
 
-router.post('/meeting-plan', authenticateToken, validateBoardInput, requireBoardView, asyncHandler(async (req, res) => {
-  const { transcript, idea, language = 'vi' } = req.body;
-  const source = typeof idea === 'string' && idea.trim() ? 'idea' : 'transcript';
-  const text = source === 'idea' ? idea : transcript;
-  if ((idea !== undefined && transcript !== undefined) ||
-      typeof text !== 'string' || !text.trim() || text.length > 12000) {
-    throw new AppError('Provide idea or transcript (max 12000 characters)', 400, 'VALIDATION_ERROR');
-  }
-  const plan = await createMeetingPlan({ text: text.trim(), source, language });
-  res.json(plan);
-}));
-
-router.post('/assistant/chat', authenticateToken, validateBoardInput, requireBoardView, asyncHandler(async (req, res) => {
-  const { messages, language = 'vi', research = false } = req.body;
+function validateChatMessages(req) {
+  const { messages, research = false } = req.body;
   if (!Array.isArray(messages) || messages.length < 1 || messages.length > 20 ||
       typeof research !== 'boolean' ||
       messages[messages.length - 1]?.role !== 'user' ||
@@ -43,12 +32,82 @@ router.post('/assistant/chat', authenticateToken, validateBoardInput, requireBoa
       messages.reduce((length, item) => length + item.content.length, 0) > 12000) {
     throw new AppError('Invalid chat messages', 400, 'VALIDATION_ERROR');
   }
+}
+
+router.post('/meeting-plan', authenticateToken, validateBoardInput, requireBoardView, asyncHandler(async (req, res) => {
+  const { transcript, idea, language = 'vi', context: clientContext } = req.body;
+  const source = typeof idea === 'string' && idea.trim() ? 'idea' : 'transcript';
+  const text = source === 'idea' ? idea : transcript;
+  if ((idea !== undefined && transcript !== undefined) ||
+      typeof text !== 'string' || !text.trim() || text.length > 12000) {
+    throw new AppError('Provide idea or transcript (max 12000 characters)', 400, 'VALIDATION_ERROR');
+  }
+  const boardContext = await loadBoardContextText({
+    boardId: req.body.boardId,
+    clientContext,
+    language,
+  });
+  const plan = await createMeetingPlan({ text: text.trim(), source, language, boardContext });
+  res.json(plan);
+}));
+
+router.post('/assistant/chat', authenticateToken, validateBoardInput, requireBoardView, asyncHandler(async (req, res) => {
+  const { messages, language = 'vi', research = false, context: clientContext } = req.body;
+  validateChatMessages(req);
+  const boardContext = await loadBoardContextText({
+    boardId: req.body.boardId,
+    clientContext,
+    language,
+  });
   const result = await chatMeetingAssistant({
     messages: messages.map(item => ({ role: item.role, content: item.content.trim() })),
     language,
     ...(research ? { research: true } : {}),
+    boardContext,
   });
   res.json(result);
+}));
+
+router.post('/assistant/chat/stream', authenticateToken, validateBoardInput, requireBoardView, asyncHandler(async (req, res) => {
+  const { messages, language = 'vi', research = false, context: clientContext } = req.body;
+  validateChatMessages(req);
+  const boardContext = await loadBoardContextText({
+    boardId: req.body.boardId,
+    clientContext,
+    language,
+  });
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+  const sendEvent = (payload) => {
+    if (!res.writableEnded) {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    }
+  };
+
+  try {
+    const result = await streamMeetingAssistant({
+      messages: messages.map(item => ({ role: item.role, content: item.content.trim() })),
+      language,
+      ...(research ? { research: true } : {}),
+      boardContext,
+      onSources: (sources) => sendEvent({ type: 'sources', sources }),
+      onDelta: (delta) => sendEvent({ type: 'delta', content: delta }),
+    });
+    sendEvent({ type: 'done', ...result });
+    res.end();
+  } catch (err) {
+    sendEvent({
+      type: 'error',
+      message: err?.message || 'Meeting AI is unavailable',
+      code: err?.code || 'AI_UNAVAILABLE',
+    });
+    res.end();
+  }
 }));
 
 /**

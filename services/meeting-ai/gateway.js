@@ -2,11 +2,18 @@ const http = require('node:http');
 const { createHash, timingSafeEqual } = require('node:crypto');
 
 const expectedToken = process.env.MEETING_AI_TOKEN;
-const model = process.env.MEETING_AI_MODEL;
+const defaultModel = process.env.MEETING_AI_MODEL;
+const allowedModels = new Set(
+  (process.env.MEETING_AI_ALLOWED_MODELS || defaultModel || '')
+    .split(',')
+    .map(m => m.trim())
+    .filter(Boolean),
+);
+if (defaultModel) allowedModels.add(defaultModel);
 const ollamaUrl = process.env.OLLAMA_URL || 'http://ollama:11434';
 const port = Number(process.env.PORT || 8080);
 
-if (!expectedToken || !model) {
+if (!expectedToken || !defaultModel) {
   throw new Error('MEETING_AI_TOKEN and MEETING_AI_MODEL are required');
 }
 
@@ -26,6 +33,9 @@ const server = http.createServer(async (req, res) => {
   if (!authorized(req.headers.authorization)) {
     return reply(res, 401, { error: 'Unauthorized' });
   }
+  if (req.method === 'GET' && req.url === '/health') {
+    return reply(res, 200, { status: 'ok', models: [...allowedModels] });
+  }
   if (req.method !== 'POST' || req.url !== '/api/chat') {
     return reply(res, 404, { error: 'Not found' });
   }
@@ -41,26 +51,57 @@ const server = http.createServer(async (req, res) => {
       chunks.push(chunk);
     }
     const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    if (payload.model !== model || payload.stream !== false ||
-        !Array.isArray(payload.messages) || payload.messages.length < 2 || payload.messages.length > 21 ||
-        payload.messages[0]?.role !== 'system' ||
-        payload.messages.slice(1).some(item => !['user', 'assistant'].includes(item?.role)) ||
-        payload.messages[payload.messages.length - 1]?.role !== 'user' ||
-        payload.messages.some(item => typeof item?.content !== 'string' || !item.content.trim()) ||
-        (payload.format !== undefined && (!payload.format || typeof payload.format !== 'object'))) {
+    const isStream = payload.stream === true;
+    const validStream = typeof payload.stream === 'boolean';
+    const messages = payload.messages;
+    if (
+      !allowedModels.has(payload.model) ||
+      !validStream ||
+      !Array.isArray(messages) ||
+      messages.length < 2 ||
+      messages.length > 25 ||
+      messages[0]?.role !== 'system' ||
+      messages.slice(1).some(item => !['system', 'user', 'assistant'].includes(item?.role)) ||
+      messages[messages.length - 1]?.role !== 'user' ||
+      messages.some(item => typeof item?.content !== 'string' || !item.content.trim()) ||
+      (payload.format !== undefined && (!payload.format || typeof payload.format !== 'object'))
+    ) {
       return reply(res, 400, { error: 'Invalid request' });
     }
+
+    const forwardPayload = {
+      ...payload,
+      keep_alive: payload.keep_alive ?? -1,
+    };
+
     const upstream = await fetch(new URL('/api/chat', ollamaUrl), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(forwardPayload),
       signal: AbortSignal.timeout(115000),
     });
-    const body = await upstream.text();
-    res.writeHead(upstream.status, { 'Content-Type': 'application/json' });
-    res.end(body);
+
+    if (!isStream || !upstream.ok || !upstream.body) {
+      const body = await upstream.text();
+      res.writeHead(upstream.status, { 'Content-Type': 'application/json' });
+      return res.end(body);
+    }
+
+    res.writeHead(200, {
+      'Content-Type': 'application/x-ndjson; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+    });
+    const reader = upstream.body.getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      res.write(value);
+    }
+    res.end();
   } catch {
     if (!res.headersSent) reply(res, 503, { error: 'AI unavailable' });
+    else res.end();
   }
 });
 

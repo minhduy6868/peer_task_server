@@ -1,6 +1,11 @@
 services:
   ollama:
     image: ollama/ollama:latest
+    environment:
+      OLLAMA_KEEP_ALIVE: "-1"
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: "q8_0"
+      OLLAMA_NUM_PARALLEL: "2"
     volumes:
       - ollama-data:/root/.ollama
     restart: unless-stopped
@@ -10,6 +15,7 @@ services:
       PORT: "8080"
       OLLAMA_URL: http://ollama:11434
       MEETING_AI_MODEL: ${MEETING_AI_MODEL:?required}
+      MEETING_AI_ALLOWED_MODELS: ${MEETING_AI_ALLOWED_MODELS:-qwen2.5:3b,qwen2.5:1.5b}
       MEETING_AI_TOKEN: ${MEETING_AI_TOKEN:?required}
     ports:
       - "8080:8080"

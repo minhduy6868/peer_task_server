@@ -12,6 +12,13 @@ jest.mock('../middleware/permissions', () => ({
 jest.mock('../services/meeting_planner', () => ({
   createMeetingPlan: jest.fn(async () => ({ summary: 'ok', decisions: [], action_items: [] })),
   chatMeetingAssistant: jest.fn(async () => ({ reply: 'Bắt đầu với bản demo.' })),
+  streamMeetingAssistant: jest.fn(async ({ onDelta }) => {
+    if (onDelta) onDelta('Bắt đầu với bản demo.');
+    return { reply: 'Bắt đầu với bản demo.' };
+  }),
+}));
+jest.mock('../services/meeting_context', () => ({
+  loadBoardContextText: jest.fn(async () => '[NGỮ CẢNH BẢNG PEERTASK HIỆN TẠI]\n- Tên bảng: "Demo"'),
 }));
 
 const aiRoutes = require('./ai');
@@ -72,13 +79,23 @@ test('passes an authorized transcript to the meeting planner', async () => {
   const response = await post({ board_id: '00000000-0000-0000-0000-000000000001', transcript: '  Họp  ', language: 'vi' });
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ summary: 'ok', decisions: [], action_items: [] });
-  expect(createMeetingPlan).toHaveBeenCalledWith({ text: 'Họp', source: 'transcript', language: 'vi' });
+  expect(createMeetingPlan).toHaveBeenCalledWith({
+    text: 'Họp',
+    source: 'transcript',
+    language: 'vi',
+    boardContext: '[NGỮ CẢNH BẢNG PEERTASK HIỆN TẠI]\n- Tên bảng: "Demo"',
+  });
 });
 
 test('accepts a user idea for a proposed plan', async () => {
   const response = await post({ board_id: '00000000-0000-0000-0000-000000000001', idea: 'Ứng dụng quản lý nhóm' });
   expect(response.status).toBe(200);
-  expect(createMeetingPlan).toHaveBeenCalledWith({ text: 'Ứng dụng quản lý nhóm', source: 'idea', language: 'vi' });
+  expect(createMeetingPlan).toHaveBeenCalledWith({
+    text: 'Ứng dụng quản lý nhóm',
+    source: 'idea',
+    language: 'vi',
+    boardContext: '[NGỮ CẢNH BẢNG PEERTASK HIỆN TẠI]\n- Tên bảng: "Demo"',
+  });
 });
 
 test('chat needs board access and sends validated messages', async () => {
@@ -89,7 +106,11 @@ test('chat needs board access and sends validated messages', async () => {
   const response = await post({ board_id: '00000000-0000-0000-0000-000000000001', messages }, token, '/ai/assistant/chat');
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ reply: 'Bắt đầu với bản demo.' });
-  expect(chatMeetingAssistant).toHaveBeenCalledWith({ messages: [{ role: 'user', content: 'Bắt đầu thế nào?' }], language: 'vi' });
+  expect(chatMeetingAssistant).toHaveBeenCalledWith({
+    messages: [{ role: 'user', content: 'Bắt đầu thế nào?' }],
+    language: 'vi',
+    boardContext: '[NGỮ CẢNH BẢNG PEERTASK HIỆN TẠI]\n- Tên bảng: "Demo"',
+  });
 });
 
 test('research is available only after board authorization', async () => {
@@ -99,5 +120,10 @@ test('research is available only after board authorization', async () => {
   expect(chatMeetingAssistant).not.toHaveBeenCalled();
   const response = await post({ board_id: '00000000-0000-0000-0000-000000000001', messages, research: true }, token, '/ai/assistant/chat');
   expect(response.status).toBe(200);
-  expect(chatMeetingAssistant).toHaveBeenCalledWith({ messages, language: 'vi', research: true });
+  expect(chatMeetingAssistant).toHaveBeenCalledWith({
+    messages,
+    language: 'vi',
+    research: true,
+    boardContext: '[NGỮ CẢNH BẢNG PEERTASK HIỆN TẠI]\n- Tên bảng: "Demo"',
+  });
 });
