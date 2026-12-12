@@ -40,6 +40,7 @@ test('sends the transcript to the dedicated gateway and accepts a structured pla
   expect(payload.model).toBe('test-model');
   expect(payload.messages[1].content).toBe('Họp thử nghiệm');
   expect(payload.format.required).toEqual(['summary', 'decisions', 'action_items']);
+  expect(payload.options).toEqual({ num_ctx: 8192, num_predict: 500 });
 });
 
 test('rejects an invalid model response', async () => {
@@ -71,4 +72,5 @@ test('chat uses the same private gateway and returns a reply', async () => {
   const payload = JSON.parse(global.fetch.mock.calls[0][1].body);
   expect(payload.messages[1]).toEqual(messages[0]);
   expect(payload.format).toBeUndefined();
+  expect(payload.options).toEqual({ num_ctx: 8192, num_predict: 220 });
 });

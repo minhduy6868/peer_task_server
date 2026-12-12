@@ -3,6 +3,7 @@ const express = require('express');
 const { createServer } = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
+const path = require('path');
 
 const authRoutes = require('./routes/auth');
 const refreshRoutes = require('./routes/refresh');
@@ -33,6 +34,15 @@ app.use(cors());
 app.use(express.json({ limit: '256kb' }));
 
 // Routes
+app.use('/meeting-assets', express.static(path.join(__dirname, 'public', 'meeting')));
+app.get('/meeting', (req, res) => {
+  res.set({
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'",
+  });
+  res.sendFile(path.join(__dirname, 'public', 'meeting', 'index.html'));
+});
 app.use('/auth', authRoutes);
 app.use('/token', refreshRoutes);
 app.use('/workspaces', workspaceRoutes);

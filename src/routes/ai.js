@@ -26,8 +26,8 @@ router.post('/meeting-plan', authenticateToken, validateBoardInput, requireBoard
   const source = typeof idea === 'string' && idea.trim() ? 'idea' : 'transcript';
   const text = source === 'idea' ? idea : transcript;
   if ((idea !== undefined && transcript !== undefined) ||
-      typeof text !== 'string' || !text.trim() || text.length > 50000) {
-    throw new AppError('Provide idea or transcript (max 50000 characters)', 400, 'VALIDATION_ERROR');
+      typeof text !== 'string' || !text.trim() || text.length > 12000) {
+    throw new AppError('Provide idea or transcript (max 12000 characters)', 400, 'VALIDATION_ERROR');
   }
   const plan = await createMeetingPlan({ text: text.trim(), source, language });
   res.json(plan);
@@ -39,7 +39,7 @@ router.post('/assistant/chat', authenticateToken, validateBoardInput, requireBoa
       messages[messages.length - 1]?.role !== 'user' ||
       messages.some(item => !item || !['user', 'assistant'].includes(item.role) ||
         typeof item.content !== 'string' || !item.content.trim() || item.content.length > 10000) ||
-      messages.reduce((length, item) => length + item.content.length, 0) > 50000) {
+      messages.reduce((length, item) => length + item.content.length, 0) > 12000) {
     throw new AppError('Invalid chat messages', 400, 'VALIDATION_ERROR');
   }
   const result = await chatMeetingAssistant({

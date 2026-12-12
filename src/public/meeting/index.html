@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#203451">
+  <title>Phòng họp AI · PeerTask</title>
+  <link rel="stylesheet" href="/meeting-assets/style.css">
+  <script src="/meeting-assets/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/meeting" aria-label="PeerTask phòng họp AI"><span class="brand-mark">P</span><span>PeerTask <small>/ Phòng họp AI</small></span></a>
+    <button id="logout" class="text-button" type="button" hidden>Đăng xuất</button>
+  </header>
+
+  <main>
+    <section class="intro" aria-labelledby="page-title">
+      <div class="intro-copy">
+        <p class="section-id">Từ cuộc trò chuyện đến công việc rõ ràng</p>
+        <h1 id="page-title">Mọi cuộc họp đều nên có bước tiếp theo.</h1>
+        <p>Ghi lại ý tưởng hoặc lời nói trong cuộc họp. AI giúp bạn chắt lọc nội dung, các quyết định và việc cần làm trên bảng PeerTask.</p>
+      </div>
+      <div class="intro-symbol" aria-hidden="true"><span></span><span></span><span></span></div>
+    </section>
+
+    <section id="login-panel" class="login-panel" aria-labelledby="login-title">
+      <div>
+        <h2 id="login-title">Vào phòng họp</h2>
+        <p>Dùng tài khoản PeerTask của bạn để chọn bảng làm việc.</p>
+      </div>
+      <form id="login-form" class="login-form">
+        <label>Email<input id="email" name="email" type="email" autocomplete="username" required></label>
+        <label>Mật khẩu<input id="password" name="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit" class="primary-button">Đăng nhập</button>
+      </form>
+    </section>
+
+    <section id="workspace-panel" class="workspace" hidden>
+      <div class="toolbar">
+        <div><span class="toolbar-caption">Đang làm việc trên</span><label class="sr-only" for="board">Bảng làm việc</label><select id="board"></select></div>
+        <span id="account-name" class="account-name"></span>
+      </div>
+      <div class="work-grid">
+        <section class="input-panel" aria-labelledby="input-title">
+          <div class="panel-heading"><span class="panel-number">01</span><div><h2 id="input-title">Nội dung cuộc họp</h2><p>Bắt đầu bằng một ý tưởng hoặc ghi lại điều vừa được thảo luận.</p></div></div>
+          <div class="mode-switch" role="group" aria-label="Loại nội dung">
+            <button id="mode-idea" type="button" class="mode active" aria-pressed="true">Ý tưởng</button>
+            <button id="mode-transcript" type="button" class="mode" aria-pressed="false">Nội dung họp</button>
+          </div>
+          <label id="content-label" for="content">Ý tưởng của bạn</label>
+          <textarea id="content" maxlength="12000" placeholder="Ví dụ: Tạo ứng dụng giúp nhóm sinh viên phân chia công việc và theo dõi tiến độ…"></textarea>
+          <div class="input-tools"><button id="mic" type="button" class="secondary-button" disabled>🎙 Ghi lời nói</button><span id="mic-note">Chọn “Nội dung họp” để ghi lời nói.</span></div>
+          <button id="make-plan" type="button" class="primary-button plan-button">Lập kế hoạch</button>
+          <p class="privacy-note">AI chỉ gợi ý. Bạn xem lại trước khi tạo công việc trên bảng.</p>
+        </section>
+
+        <section class="output-panel" aria-labelledby="output-title">
+          <div class="panel-heading"><span class="panel-number">02</span><div><h2 id="output-title">Kế hoạch</h2><p>Tóm tắt, quyết định và bước tiếp theo sẽ xuất hiện ở đây.</p></div></div>
+          <div id="plan-empty" class="empty-state"><div class="empty-symbol" aria-hidden="true">↗</div><p>Nhập nội dung rồi chọn <strong>Lập kế hoạch</strong> để bắt đầu.</p></div>
+          <div id="plan-result" hidden>
+            <section class="result-section"><h3>Tóm tắt</h3><p id="summary"></p></section>
+            <section class="result-section"><h3>Quyết định</h3><ul id="decisions" class="decision-list"></ul></section>
+            <section class="result-section"><h3>Việc cần làm</h3><div id="action-items" class="action-list"></div></section>
+            <button id="copy-plan" type="button" class="secondary-button">Sao chép kế hoạch</button>
+          </div>
+        </section>
+      </div>
+
+      <section class="chat-panel" aria-labelledby="chat-title">
+        <div class="chat-heading"><div><h2 id="chat-title">Hỏi thêm AI</h2><p>Làm rõ ý tưởng, cân nhắc phương án hoặc tìm bước tiếp theo.</p></div><button id="clear-chat" type="button" class="text-button">Xóa cuộc trò chuyện</button></div>
+        <div id="chat-log" class="chat-log" role="log" aria-live="polite"><p class="chat-intro">Bạn có thể hỏi: “Nên bắt đầu từ việc nào?”</p></div>
+        <form id="chat-form" class="chat-form"><label class="sr-only" for="chat-input">Câu hỏi cho AI</label><input id="chat-input" maxlength="10000" placeholder="Nhập câu hỏi của bạn…" required><button type="submit" class="primary-button">Gửi</button></form>
+      </section>
+    </section>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+  </main>
+  <footer><span>PeerTask</span><span>Cuộc họp có kết quả, công việc có người tiếp nối.</span></footer>
+</body>
+</html>

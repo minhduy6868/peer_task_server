@@ -1,5 +1,11 @@
 # Meeting AI on a separate EC2
 
+Open `/meeting` on the API hostname for a standalone meeting page. It uses the
+existing PeerTask login, lets a user choose a board, enter an idea or meeting
+notes, view a plan, and chat with the assistant. Browser speech recognition is
+available when supported; the browser converts speech to text before it is sent
+to the API. The server does not receive audio files.
+
 The API accepts a user idea or meeting text at `POST /ai/meeting-plan`, and
 provides chat at `POST /ai/assistant/chat`. It checks the user's
 JWT and board access, then calls this gateway on the AI instance. The gateway
@@ -90,10 +96,11 @@ Use `idea` instead of `transcript` when a user enters an initial concept:
 }
 ```
 
-Exactly one of `idea` and `transcript` is required, with 1 to 50,000
+Exactly one of `idea` and `transcript` is required, with 1 to 12,000
 characters; `language` is `vi` or `en` (default
 `vi`). The client can call this route again with the updated transcript during
-the meeting. Response:
+the meeting. Keep each request within 12,000 characters to fit the model's
+context window and the API timeout. Response:
 
 ```json
 {
