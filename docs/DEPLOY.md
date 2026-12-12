@@ -22,16 +22,14 @@ Postgres: `postgresql://peertask:peertask@localhost:5432/peertask`. Đổi `JWT_
 | Workflow | Khi nào | Việc |
 | --- | --- | --- |
 | `.github/workflows/ci.yml` | PR / push `dev` + `main` | `npm test` + build Docker (không push) |
-| `.github/workflows/cd.yml` | push `dev` / `main` / tag `v*` | Test, build + push GHCR (`dev`, `latest`, sha, tag). Push `main` recreates the API container on EC2 and rolls the K3s pod |
+| `.github/workflows/cd.yml` | push `dev` / `main` / tag `v*` | Test, build + push GHCR (`dev`, `latest`, sha, tag). Push `main` rolls the K3s API pod |
 
-Push lên `main` kéo image theo commit và chạy lại container `peertask-api` trên EC2 (`docker run`, cổng 3000, env `/etc/peertask.env`). Unit systemd bị tắt. Cần:
+Push `main` rollout pod K3s. Có `KUBE_CONFIG` thì Actions gọi kubectl trực tiếp. Chưa có secret thì Actions gửi lệnh SSM tới EC2, nơi K3s đang chạy. Không chạy thêm container Docker `peertask-api` trên host vì pod dùng `hostPort: 3000`. Cần:
 
 | Secret / variable | Giá trị |
 | --- | --- |
 | `AWS_DEPLOY_ROLE_ARN` | Role GitHub OIDC được phép `ssm:SendCommand` |
 | `PEERTASK_INSTANCE_ID` | Repository variable, instance id của API |
-
-Push `main` rollout pod K3s. Có `KUBE_CONFIG` thì Actions gọi kubectl trực tiếp. Chưa có secret thì Actions gửi lệnh SSM tới EC2, nơi K3s đang chạy.
 
 | Secret | Giá trị |
 | --- | --- |
@@ -64,7 +62,7 @@ kubectl -n peertask create secret generic peertask-api \
   --from-literal=ADMIN_SECRET=''
 ```
 
-4. Cloudflare Zero Trust → Tunnel (remotely managed). Public hostname `api.peertask.24now.space`, service:
+4. Cloudflare Zero Trust → Tunnel (remotely managed). Public hostname `api.peertask.24now.space` hiện đi qua cổng 3000 của node. Deployment API dùng `hostPort: 3000` để chuyển lưu lượng đó vào pod K3s; Service `ClusterIP` vẫn dùng cho truy cập trong cluster. Khi cấu hình lại Tunnel, có thể trỏ thẳng tới Service:
 
 ```text
 http://peertask-api.peertask.svc.cluster.local:3000
@@ -75,7 +73,7 @@ kubectl -n peertask create secret generic peertask-tunnel \
   --from-literal=TUNNEL_TOKEN='paste-the-tunnel-token'
 ```
 
-Tunnel chuyển WebSocket. TLS dừng ở Cloudflare. Không mở cổng 3000 ra internet.
+Tunnel chuyển WebSocket. TLS dừng ở Cloudflare. Security group không mở cổng 3000 ra internet.
 
 5. Apply và đợi pod API:
 
@@ -86,7 +84,7 @@ kubectl -n peertask rollout status deployment/peertask-api --timeout=180s
 
 Entrypoint của image tự chạy migration trước `node src/index.js`. Health: `GET /health`. Socket.IO cùng cổng 3000, không có prefix `/api`.
 
-6. Giữ một origin public. Khi `https://api.peertask.24now.space/health` trả `status: ok` và Socket.IO nối được, trỏ client và Worker Cloudflare sang hostname Tunnel. Sau đó tắt job SSM trên EC2.
+6. Giữ một origin public. Khi `https://api.peertask.24now.space/health` trả `status: ok` và Socket.IO nối được, trỏ client và Worker Cloudflare sang hostname Tunnel.
 
 CD trên `main` làm bước 5 với tag commit. Secret `peertask-api` và `peertask-tunnel` tạo một lần trên cluster. Thiếu `peertask-tunnel` thì `cloudflared` không sẵn sàng, pod API vẫn rollout.
 

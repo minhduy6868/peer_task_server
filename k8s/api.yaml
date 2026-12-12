@@ -41,6 +41,8 @@ spec:
           imagePullPolicy: Always
           ports:
             - containerPort: 3000
+              # The existing Cloudflare Tunnel routes to the node's port 3000.
+              hostPort: 3000
               name: http
           envFrom:
             - configMapRef:
