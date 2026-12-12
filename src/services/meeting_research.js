@@ -23,7 +23,10 @@ async function findMeetingSources(query, language = 'vi') {
     srprop: 'snippet',
     format: 'json',
   }).toString();
-  const response = await fetch(url, { signal: AbortSignal.timeout(5000) });
+  const response = await fetch(url, {
+    headers: { 'User-Agent': 'PeerTaskMeetingAssistant/1.0 (https://peertask.24now.space)' },
+    signal: AbortSignal.timeout(5000),
+  });
   if (!response.ok) throw new Error('Source lookup unavailable');
   const data = await response.json();
   return (data.query?.search || [])

@@ -100,6 +100,7 @@ test('research passes verified source links to the model and returns them separa
     extract: 'Các công việc có kế hoạch & nguồn lực.',
   }]);
   expect(String(global.fetch.mock.calls[0][0])).toContain('vi.wikipedia.org/w/api.php');
+  expect(global.fetch.mock.calls[0][1].headers['User-Agent']).toContain('PeerTaskMeetingAssistant');
   const payload = JSON.parse(global.fetch.mock.calls[1][1].body);
   expect(payload.messages[1].content).toContain('https://vi.wikipedia.org/?curid=522597');
 });
