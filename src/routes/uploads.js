@@ -133,10 +133,11 @@ router.post(
       [id, folder, fileName, mimeType, buffer, req.user?.id || null]
     );
 
-    const host = req.get('x-forwarded-host') || req.get('host') || 'api.peertask.24now.space';
-    const forwardedProto = (req.get('x-forwarded-proto') || '').split(',')[0].trim();
-    const proto = forwardedProto || (host.includes('localhost') || host.startsWith('127.') ? req.protocol : 'https');
-    const url = `${proto}://${host}/uploads/files/${id}`;
+    const host = req.get('x-forwarded-host') || req.get('host') || '';
+    const isLocal = host.startsWith('localhost') || host.startsWith('127.');
+    const baseUrl = (process.env.PUBLIC_API_URL || '').replace(/\/+$/, '') ||
+      (isLocal ? `http://${host}` : 'https://api.peertask.24now.space');
+    const url = `${baseUrl}/uploads/files/${id}`;
 
     res.status(201).json({
       id,
