@@ -72,7 +72,7 @@ test('chat uses the same private gateway and returns a reply', async () => {
   const payload = JSON.parse(global.fetch.mock.calls[0][1].body);
   expect(payload.messages[1]).toEqual(messages[0]);
   expect(payload.format).toBeUndefined();
-  expect(payload.options).toEqual({ num_ctx: 2048, num_predict: 320, temperature: 0.35, repeat_penalty: 1.18 });
+  expect(payload.options).toEqual({ num_ctx: 1024, num_predict: 180, temperature: 0.3, repeat_penalty: 1.18 });
 });
 
 test('research passes verified source links to the model and returns them separately', async () => {

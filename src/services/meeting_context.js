@@ -172,26 +172,22 @@ function taskMatchesMember(task, member) {
 
 function formatTaskLine(task, { isVi, statusMap, priorityMap, todayIso }) {
   const st = statusMap[task.status] || task.status || 'todo';
-  const pr = priorityMap[task.priority] || task.priority || 'medium';
   const assignees = Array.isArray(task.assignee_list)
-    ? task.assignee_list.map(a => a?.name).filter(Boolean).slice(0, 4).join(', ')
+    ? task.assignee_list.map(a => a?.name).filter(Boolean).slice(0, 3).join(', ')
     : '';
   const due = formatDate(task.deadline);
   const overdue = isTaskOverdue(task, todayIso);
-  const desc = cleanDescription(task.description, 120);
+  const desc = cleanDescription(task.description, 70);
   const parts = [
-    `${isVi ? 'Tên' : 'Title'}: ${clip(task.title, 90)}`,
-    `${isVi ? 'Trạng thái' : 'Status'}: ${st}`,
-    `${isVi ? 'Ưu tiên' : 'Priority'}: ${pr}`,
-    `${isVi ? 'Phụ trách' : 'Owner'}: ${assignees ? clip(assignees, 60) : (isVi ? 'Chưa phân công' : 'Unassigned')}`,
+    clip(task.title, 75),
+    st,
+    assignees ? clip(assignees, 45) : (isVi ? 'Chưa giao' : 'Unassigned'),
   ];
   if (due) {
-    parts.push(`${isVi ? 'Hạn' : 'Due'}: ${due}${overdue ? (isVi ? ' (QUÁ HẠN)' : ' (OVERDUE)') : ''}`);
+    parts.push(`${due}${overdue ? (isVi ? ' QUÁ HẠN' : ' OVERDUE') : ''}`);
   }
-  if (desc) {
-    parts.push(`${isVi ? 'Chi tiết' : 'Notes'}: ${desc}`);
-  }
-  return `  - ${parts.join(' | ')}`;
+  if (desc) parts.push(desc);
+  return `- ${parts.join(' | ')}`;
 }
 
 function buildEvidence({ snapshot, filteredTasks, clientContext, todayIso, language = 'vi' }) {
@@ -328,11 +324,11 @@ function formatBoardContext({ snapshot, clientContext = {}, query = '', currentU
           : '  - No tasks match the requested criteria.',
       );
     } else {
-      for (const t of scopedTasks.slice(0, 15)) {
+      for (const t of scopedTasks.slice(0, 10)) {
         lines.push(formatTaskLine(t, { isVi, statusMap, priorityMap, todayIso }));
       }
-      if (scopedTasks.length > 15) {
-        lines.push(isVi ? `  - ...và ${scopedTasks.length - 15} task khác.` : `  - ...and ${scopedTasks.length - 15} more tasks.`);
+      if (scopedTasks.length > 10) {
+        lines.push(isVi ? `  - ...và ${scopedTasks.length - 10} task khác.` : `  - ...and ${scopedTasks.length - 10} more tasks.`);
       }
     }
   }

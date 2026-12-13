@@ -1,12 +1,21 @@
 const express = require('express');
+const { createHash } = require('node:crypto');
 const { sendError } = require('../middleware/errorHandler');
 const { AppError, asyncHandler } = require('../middleware/errorHandler');
 const { authenticateToken } = require('../middleware/auth');
 const { requireBoardView } = require('../middleware/permissions');
 const { createMeetingPlan, chatMeetingAssistant, streamMeetingAssistant } = require('../services/meeting_planner');
 const { loadBoardContext, loadBoardContextText } = require('../services/meeting_context');
-const { checkAiRateLimit } = require('../services/redis_cache');
+const { checkAiRateLimit, cacheGet, cacheSet } = require('../services/redis_cache');
 const router = express.Router();
+
+function buildAiCacheKey({ boardId, language, research, contextText, messages }) {
+  const digest = createHash('sha256')
+    .update(JSON.stringify({ boardId, language, research: Boolean(research), contextText, messages }))
+    .digest('hex')
+    .slice(0, 32);
+  return `ai:chat:${boardId}:${digest}`;
+}
 
 async function enforceAiRateLimit(req, res, next) {
   const limit = await checkAiRateLimit(req.user?.id, { maxPerMinute: 20 });
@@ -73,6 +82,18 @@ router.post('/assistant/chat', authenticateToken, enforceAiRateLimit, validateBo
     currentUser: req.user || null,
     language,
   });
+  const cacheKey = buildAiCacheKey({
+    boardId: req.body.boardId,
+    language,
+    research,
+    contextText: ctx.text,
+    messages: cleanedMessages,
+  });
+  const cached = await cacheGet(cacheKey);
+  if (cached) {
+    res.setHeader('X-AI-Cache', 'HIT');
+    return res.json(cached);
+  }
   const result = await chatMeetingAssistant({
     messages: cleanedMessages,
     language,
@@ -81,6 +102,8 @@ router.post('/assistant/chat', authenticateToken, enforceAiRateLimit, validateBo
     targetMember: ctx.targetMember,
     evidence: ctx.evidence,
   });
+  await cacheSet(cacheKey, result, 300);
+  res.setHeader('X-AI-Cache', 'MISS');
   res.json(result);
 }));
 
@@ -97,10 +120,20 @@ router.post('/assistant/chat/stream', authenticateToken, enforceAiRateLimit, val
     language,
   });
 
+  const cacheKey = buildAiCacheKey({
+    boardId: req.body.boardId,
+    language,
+    research,
+    contextText: ctx.text,
+    messages: cleanedMessages,
+  });
+  const cached = await cacheGet(cacheKey);
+
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
+  res.setHeader('X-AI-Cache', cached ? 'HIT' : 'MISS');
   if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
   const sendEvent = (payload) => {
@@ -108,6 +141,20 @@ router.post('/assistant/chat/stream', authenticateToken, enforceAiRateLimit, val
       res.write(`data: ${JSON.stringify(payload)}\n\n`);
     }
   };
+
+  if (cached) {
+    if (Array.isArray(cached.evidence) && cached.evidence.length > 0) {
+      sendEvent({ type: 'evidence', evidence: cached.evidence });
+    }
+    if (Array.isArray(cached.sources) && cached.sources.length > 0) {
+      sendEvent({ type: 'sources', sources: cached.sources });
+    }
+    if (cached.reply) {
+      sendEvent({ type: 'delta', content: cached.reply });
+    }
+    sendEvent({ type: 'done', ...cached });
+    return res.end();
+  }
 
   try {
     const result = await streamMeetingAssistant({
@@ -121,6 +168,7 @@ router.post('/assistant/chat/stream', authenticateToken, enforceAiRateLimit, val
       onSources: (sources) => sendEvent({ type: 'sources', sources }),
       onDelta: (delta) => sendEvent({ type: 'delta', content: delta }),
     });
+    await cacheSet(cacheKey, result, 300);
     sendEvent({ type: 'done', ...result });
     res.end();
   } catch (err) {
