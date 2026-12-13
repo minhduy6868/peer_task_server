@@ -8,5 +8,6 @@ metadata:
 data:
   NODE_ENV: "production"
   PORT: "3000"
+  REDIS_URL: "redis://peertask-redis.peertask.svc.cluster.local:6379"
   # Optional. Leave empty if Ollama is not deployed.
   OLLAMA_URL: ""

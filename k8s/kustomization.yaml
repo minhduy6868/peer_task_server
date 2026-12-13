@@ -4,8 +4,10 @@ namespace: peertask
 resources:
   - namespace.yaml
   - configmap.yaml
+  - redis.yaml
   - api.yaml
   - tunnel.yaml
+  - backup-cronjob.yaml
 images:
   - name: ghcr.io/minhduy6868/peer_task_server
     newTag: latest

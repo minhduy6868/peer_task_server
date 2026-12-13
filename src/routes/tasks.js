@@ -4,6 +4,7 @@ const pool = require('../db/pool');
 const { authenticateToken } = require('../middleware/auth');
 const { requireBoardEdit, requireBoardView, requireTaskEdit } = require('../middleware/permissions');
 const { AppError, asyncHandler } = require('../middleware/errorHandler');
+const { cacheGet, cacheSet, cacheDelPrefix } = require('../services/redis_cache');
 
 const TASK_STATUSES = ['todo', 'doing', 'review', 'done'];
 const MAX_ATTACHMENTS = 20;
@@ -104,6 +105,13 @@ router.get('/board/:boardId',
     const { boardId } = req.params;
     const { assignee_id, status, priority, parent_id } = req.query;
 
+    const cacheKey = `tasks:board:${boardId}:${assignee_id || ''}:${status || ''}:${priority || ''}:${parent_id ?? ''}`;
+    const cached = await cacheGet(cacheKey);
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return res.json(cached);
+    }
+
     let sql = `${TASK_SELECT} WHERE t.board_id = $1`;
     const values = [boardId];
     let paramCount = 2;
@@ -131,6 +139,8 @@ router.get('/board/:boardId',
 
     sql += ' ORDER BY t.position ASC, t.created_at DESC';
     const result = await pool.query(sql, values);
+    await cacheSet(cacheKey, result.rows, 45);
+    res.setHeader('X-Cache', 'MISS');
     res.json(result.rows);
   })
 );
@@ -205,6 +215,7 @@ router.post('/',
     );
 
     const enriched = await pool.query(`${TASK_SELECT} WHERE t.id = $1`, [result.rows[0].id]);
+    await cacheDelPrefix(`tasks:board:${boardId}:`);
     res.status(201).json(enriched.rows[0]);
   })
 );
@@ -306,6 +317,7 @@ router.put('/:taskId',
     }
 
     const enriched = await pool.query(`${TASK_SELECT} WHERE t.id = $1`, [taskId]);
+    await cacheDelPrefix(`tasks:board:${board_id}:`);
     res.json(enriched.rows[0]);
   })
 );
@@ -324,6 +336,7 @@ router.delete('/:taskId', requireTaskEdit, asyncHandler(async (req, res) => {
   await pool.query('DELETE FROM tasks WHERE parent_id = $1', [taskId]);
   const result = await pool.query('DELETE FROM tasks WHERE id = $1 RETURNING *', [taskId]);
   await reorderPositions(board_id, status);
+  await cacheDelPrefix(`tasks:board:${board_id}:`);
   res.json({ message: 'Task deleted successfully', deleted: result.rows[0] });
 }));
 
@@ -339,6 +352,7 @@ router.post('/reorder', requireBoardEdit, asyncHandler(async (req, res) => {
       [i + 1, status, taskIds[i], boardId]
     );
   }
+  await cacheDelPrefix(`tasks:board:${boardId}:`);
   res.json({ message: 'Tasks reordered successfully' });
 }));
 
@@ -374,6 +388,7 @@ router.post('/:taskId/move', requireTaskEdit, asyncHandler(async (req, res) => {
   }
 
   const result = await pool.query(`${TASK_SELECT} WHERE t.id = $1`, [taskId]);
+  await cacheDelPrefix(`tasks:board:${board_id}:`);
   res.json(result.rows[0]);
 }));
 

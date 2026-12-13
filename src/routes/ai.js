@@ -5,7 +5,17 @@ const { authenticateToken } = require('../middleware/auth');
 const { requireBoardView } = require('../middleware/permissions');
 const { createMeetingPlan, chatMeetingAssistant, streamMeetingAssistant } = require('../services/meeting_planner');
 const { loadBoardContext, loadBoardContextText } = require('../services/meeting_context');
+const { checkAiRateLimit } = require('../services/redis_cache');
 const router = express.Router();
+
+async function enforceAiRateLimit(req, res, next) {
+  const limit = await checkAiRateLimit(req.user?.id, { maxPerMinute: 20 });
+  res.setHeader('X-RateLimit-Remaining', String(limit.remaining));
+  if (!limit.allowed) {
+    return next(new AppError('Too many AI requests. Please wait a minute.', 429, 'RATE_LIMITED'));
+  }
+  next();
+}
 
 // Ollama URL (local)
 const OLLAMA_URL = process.env.OLLAMA_URL || 'http://localhost:11434';
@@ -34,7 +44,7 @@ function validateChatMessages(req) {
   }
 }
 
-router.post('/meeting-plan', authenticateToken, validateBoardInput, requireBoardView, asyncHandler(async (req, res) => {
+router.post('/meeting-plan', authenticateToken, enforceAiRateLimit, validateBoardInput, requireBoardView, asyncHandler(async (req, res) => {
   const { transcript, idea, language = 'vi', context: clientContext } = req.body;
   const source = typeof idea === 'string' && idea.trim() ? 'idea' : 'transcript';
   const text = source === 'idea' ? idea : transcript;
@@ -51,7 +61,7 @@ router.post('/meeting-plan', authenticateToken, validateBoardInput, requireBoard
   res.json(plan);
 }));
 
-router.post('/assistant/chat', authenticateToken, validateBoardInput, requireBoardView, asyncHandler(async (req, res) => {
+router.post('/assistant/chat', authenticateToken, enforceAiRateLimit, validateBoardInput, requireBoardView, asyncHandler(async (req, res) => {
   const { messages, language = 'vi', research = false, context: clientContext } = req.body;
   validateChatMessages(req);
   const cleanedMessages = messages.map(item => ({ role: item.role, content: item.content.trim() }));
@@ -74,7 +84,7 @@ router.post('/assistant/chat', authenticateToken, validateBoardInput, requireBoa
   res.json(result);
 }));
 
-router.post('/assistant/chat/stream', authenticateToken, validateBoardInput, requireBoardView, asyncHandler(async (req, res) => {
+router.post('/assistant/chat/stream', authenticateToken, enforceAiRateLimit, validateBoardInput, requireBoardView, asyncHandler(async (req, res) => {
   const { messages, language = 'vi', research = false, context: clientContext } = req.body;
   validateChatMessages(req);
   const cleanedMessages = messages.map(item => ({ role: item.role, content: item.content.trim() }));

@@ -19,6 +19,7 @@ const uploadRoutes = require('./routes/uploads');
 // const migrationRoutes = require('./routes/migration'); // Commented out - not needed
 const { setupSocketHandlers } = require('./sockets/signaling');
 const { errorHandler, notFoundHandler } = require('./middleware/errorHandler');
+const { initRedis, getRedisStatus, setupSocketIoRedisAdapter } = require('./services/redis_cache');
 
 const app = express();
 const httpServer = createServer(app);
@@ -57,7 +58,11 @@ app.use('/uploads', uploadRoutes);
 // app.use('/migration', migrationRoutes); // Commented out - not needed
 
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  res.json({
+    status: 'ok',
+    redis: getRedisStatus(),
+    timestamp: new Date().toISOString(),
+  });
 });
 
 // 404 handler (must be after all routes)
@@ -65,6 +70,10 @@ app.use(notFoundHandler);
 
 // Global error handler (must be last)
 app.use(errorHandler);
+
+// Initialize Redis cache & Socket.IO Redis Adapter (graceful fallback if REDIS_URL unset)
+initRedis();
+setupSocketIoRedisAdapter(io);
 
 // Setup Socket.IO handlers
 setupSocketHandlers(io);

@@ -1,0 +1,56 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pg-backup-s3
+  namespace: peertask
+  labels:
+    app.kubernetes.io/name: pg-backup-s3
+spec:
+  # 19:00 UTC daily = 02:00 AM Vietnam time (UTC+7)
+  schedule: "0 19 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: pg-backup-s3
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: backup
+              image: postgres:16-alpine
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: peertask-api
+                      key: DATABASE_URL
+                - name: S3_BUCKET
+                  value: peertask-db-backups-119147756597
+                - name: AWS_DEFAULT_REGION
+                  value: ap-southeast-1
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  apk add --no-cache aws-cli >/dev/null
+                  STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+                  FILE="/tmp/peertask-${STAMP}.sql.gz"
+                  echo "Starting pg_dump at ${STAMP}..."
+                  pg_dump "$DATABASE_URL" --no-owner --no-acl | gzip -9 > "$FILE"
+                  SIZE=$(stat -c%s "$FILE")
+                  echo "Dump complete (${SIZE} bytes). Uploading to s3://${S3_BUCKET}/pg-backups/..."
+                  aws s3 cp "$FILE" "s3://${S3_BUCKET}/pg-backups/peertask-${STAMP}.sql.gz" --sse AES256
+                  rm -f "$FILE"
+                  echo "Backup uploaded successfully."
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
