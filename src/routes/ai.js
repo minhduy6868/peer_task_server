@@ -4,7 +4,7 @@ const { AppError, asyncHandler } = require('../middleware/errorHandler');
 const { authenticateToken } = require('../middleware/auth');
 const { requireBoardView } = require('../middleware/permissions');
 const { createMeetingPlan, chatMeetingAssistant, streamMeetingAssistant } = require('../services/meeting_planner');
-const { loadBoardContextText } = require('../services/meeting_context');
+const { loadBoardContext, loadBoardContextText } = require('../services/meeting_context');
 const router = express.Router();
 
 // Ollama URL (local)
@@ -54,16 +54,22 @@ router.post('/meeting-plan', authenticateToken, validateBoardInput, requireBoard
 router.post('/assistant/chat', authenticateToken, validateBoardInput, requireBoardView, asyncHandler(async (req, res) => {
   const { messages, language = 'vi', research = false, context: clientContext } = req.body;
   validateChatMessages(req);
-  const boardContext = await loadBoardContextText({
+  const cleanedMessages = messages.map(item => ({ role: item.role, content: item.content.trim() }));
+  const latestQuery = cleanedMessages[cleanedMessages.length - 1]?.content || '';
+  const ctx = await loadBoardContext({
     boardId: req.body.boardId,
     clientContext,
+    query: latestQuery,
+    currentUser: req.user || null,
     language,
   });
   const result = await chatMeetingAssistant({
-    messages: messages.map(item => ({ role: item.role, content: item.content.trim() })),
+    messages: cleanedMessages,
     language,
     ...(research ? { research: true } : {}),
-    boardContext,
+    boardContext: ctx.text,
+    targetMember: ctx.targetMember,
+    evidence: ctx.evidence,
   });
   res.json(result);
 }));
@@ -71,9 +77,13 @@ router.post('/assistant/chat', authenticateToken, validateBoardInput, requireBoa
 router.post('/assistant/chat/stream', authenticateToken, validateBoardInput, requireBoardView, asyncHandler(async (req, res) => {
   const { messages, language = 'vi', research = false, context: clientContext } = req.body;
   validateChatMessages(req);
-  const boardContext = await loadBoardContextText({
+  const cleanedMessages = messages.map(item => ({ role: item.role, content: item.content.trim() }));
+  const latestQuery = cleanedMessages[cleanedMessages.length - 1]?.content || '';
+  const ctx = await loadBoardContext({
     boardId: req.body.boardId,
     clientContext,
+    query: latestQuery,
+    currentUser: req.user || null,
     language,
   });
 
@@ -91,10 +101,13 @@ router.post('/assistant/chat/stream', authenticateToken, validateBoardInput, req
 
   try {
     const result = await streamMeetingAssistant({
-      messages: messages.map(item => ({ role: item.role, content: item.content.trim() })),
+      messages: cleanedMessages,
       language,
       ...(research ? { research: true } : {}),
-      boardContext,
+      boardContext: ctx.text,
+      targetMember: ctx.targetMember,
+      evidence: ctx.evidence,
+      onEvidence: (evidence) => sendEvent({ type: 'evidence', evidence }),
       onSources: (sources) => sendEvent({ type: 'sources', sources }),
       onDelta: (delta) => sendEvent({ type: 'delta', content: delta }),
     });

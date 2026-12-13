@@ -15,6 +15,16 @@ function clip(value, max) {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
+function normalizeText(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .trim();
+}
+
 function formatDate(value) {
   if (!value) return '';
   const date = new Date(value);
@@ -34,23 +44,30 @@ async function fetchBoardSnapshot(boardId) {
     ),
     pool.query(
       `SELECT t.id, t.title, t.description, t.status, t.priority, t.deadline,
-              (SELECT JSON_AGG(COALESCE(NULLIF(TRIM(u.name), ''), u.email))
+              t.parent_id, t.labels, t.estimated_hours,
+              u_creator.name AS creator_name,
+              (SELECT JSON_AGG(JSON_BUILD_OBJECT(
+                'id', u.id,
+                'name', COALESCE(NULLIF(TRIM(u.name), ''), u.email),
+                'email', u.email
+              ))
                FROM users u
-               WHERE u.id = ANY(t.assignees)) AS assignee_names
+               WHERE u.id = ANY(t.assignees)) AS assignee_list
        FROM tasks t
-       WHERE t.board_id = $1 AND t.parent_id IS NULL
+       LEFT JOIN users u_creator ON u_creator.id = t.created_by
+       WHERE t.board_id = $1
        ORDER BY t.updated_at DESC NULLS LAST, t.created_at DESC
-       LIMIT 35`,
+       LIMIT 50`,
       [boardId],
     ),
     pool.query(
-      `SELECT COALESCE(NULLIF(TRIM(u.name), ''), u.email) AS display_name,
-              bm.permission, bm.is_board_owner
+      `SELECT u.id, COALESCE(NULLIF(TRIM(u.name), ''), u.email) AS display_name,
+              u.email, bm.permission, bm.is_board_owner
        FROM board_members bm
        JOIN users u ON u.id = bm.user_id
        WHERE bm.board_id = $1
        ORDER BY bm.is_board_owner DESC, bm.added_at ASC
-       LIMIT 20`,
+       LIMIT 25`,
       [boardId],
     ),
   ]);
@@ -62,13 +79,131 @@ async function fetchBoardSnapshot(boardId) {
   };
 }
 
-function formatBoardContext({ snapshot, clientContext = {}, language = 'vi' }) {
+function detectTargetMember({ query, members, currentUser }) {
+  const normQuery = normalizeText(query);
+  if (!normQuery) return null;
+
+  // Check if user asks about themselves ("tôi cần làm gì", "việc của tôi", "my tasks")
+  if (currentUser && /\b(toi|minh|cua toi|cua minh|my tasks|assigned to me)\b/.test(normQuery)) {
+    const self = members.find(m => m.id === currentUser.id);
+    if (self) return self;
+    if (currentUser.name || currentUser.email) {
+      return {
+        id: currentUser.id,
+        display_name: currentUser.name || currentUser.email,
+        email: currentUser.email || '',
+      };
+    }
+  }
+
+  // Match any member by full name, last token (e.g. "Duy" -> "Minh Duy"), or email prefix
+  for (const m of members) {
+    const full = normalizeText(m.display_name);
+    const emailPrefix = normalizeText((m.email || '').split('@')[0]);
+    const tokens = full.split(/\s+/).filter(t => t.length >= 2);
+    if (full && normQuery.includes(full)) return m;
+    if (emailPrefix && emailPrefix.length >= 3 && normQuery.includes(emailPrefix)) return m;
+    for (const tok of tokens) {
+      const re = new RegExp(`(^|[^a-z0-9])${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`);
+      if (re.test(normQuery)) return m;
+    }
+  }
+  return null;
+}
+
+function taskMatchesMember(task, member) {
+  if (!member) return false;
+  const assignees = Array.isArray(task.assignee_list) ? task.assignee_list : [];
+  const targetNorm = normalizeText(member.display_name);
+  return assignees.some(a => {
+    if (!a) return false;
+    if (member.id && a.id === member.id) return true;
+    return targetNorm && normalizeText(a.name) === targetNorm;
+  });
+}
+
+function formatTaskLine(task, { isVi, statusMap, priorityMap }) {
+  const st = statusMap[task.status] || task.status || 'todo';
+  const pr = priorityMap[task.priority] || task.priority || 'medium';
+  const assignees = Array.isArray(task.assignee_list)
+    ? task.assignee_list.map(a => a?.name).filter(Boolean).slice(0, 4).join(', ')
+    : '';
+  const due = formatDate(task.deadline);
+  const labels = Array.isArray(task.labels) && task.labels.length > 0
+    ? task.labels.map(l => clip(l, 24)).join(', ')
+    : '';
+  const meta = [
+    assignees ? `${isVi ? 'Phụ trách' : 'Owner'}: ${clip(assignees, 60)}` : (isVi ? 'Chưa phân công' : 'Unassigned'),
+    due ? `${isVi ? 'Hạn' : 'Due'}: ${due}` : '',
+    labels ? `${isVi ? 'Nhãn' : 'Labels'}: ${labels}` : '',
+    task.estimated_hours ? `${task.estimated_hours}h` : '',
+  ].filter(Boolean).join(' · ');
+  const desc = task.description ? ` | ${isVi ? 'Mô tả' : 'Desc'}: ${clip(task.description, 140)}` : '';
+  return `  • [${st} | ${pr}] "${clip(task.title, 90)}" (${meta})${desc}`;
+}
+
+function buildEvidence({ snapshot, targetMember, clientContext, language = 'vi' }) {
+  const isVi = language !== 'en';
+  const statusMap = STATUS_LABELS[isVi ? 'vi' : 'en'];
+  const evidence = [];
+  const board = snapshot?.board;
+  const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks.filter(t => !t.parent_id) : [];
+
+  if (board) {
+    evidence.push({
+      type: 'board',
+      label: isVi ? `Bảng: ${clip(board.name, 70)}` : `Board: ${clip(board.name, 70)}`,
+      detail: isVi
+        ? `${tasks.length} task · ${(snapshot?.members || []).length} thành viên`
+        : `${tasks.length} tasks · ${(snapshot?.members || []).length} members`,
+    });
+  }
+
+  const relevantTasks = targetMember
+    ? tasks.filter(t => taskMatchesMember(t, targetMember))
+    : tasks;
+
+  for (const t of relevantTasks.slice(0, 5)) {
+    const st = statusMap[t.status] || t.status || 'todo';
+    const assignees = Array.isArray(t.assignee_list)
+      ? t.assignee_list.map(a => a?.name).filter(Boolean).join(', ')
+      : '';
+    const due = formatDate(t.deadline);
+    evidence.push({
+      type: 'task',
+      label: clip(t.title, 65),
+      detail: [st, assignees || null, due ? `Hạn ${due}` : null].filter(Boolean).join(' · '),
+    });
+  }
+
+  const notes = Array.isArray(clientContext?.discussion_notes)
+    ? clientContext.discussion_notes.slice(-3)
+    : [];
+  for (const n of notes) {
+    const txt = clip(n?.text || '', 70);
+    if (!txt) continue;
+    evidence.push({
+      type: 'note',
+      label: n?.authorName ? `${clip(n.authorName, 30)}: ${txt}` : txt,
+      detail: isVi ? 'Ghi chú thảo luận' : 'Discussion note',
+    });
+  }
+
+  return evidence.slice(0, 6);
+}
+
+function formatBoardContext({ snapshot, clientContext = {}, query = '', currentUser = null, language = 'vi' }) {
   const isVi = language !== 'en';
   const statusMap = STATUS_LABELS[isVi ? 'vi' : 'en'];
   const priorityMap = PRIORITY_LABELS[isVi ? 'vi' : 'en'];
   const lines = [];
 
   const board = snapshot?.board;
+  const allTasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
+  const rootTasks = allTasks.filter(t => !t.parent_id);
+  const members = Array.isArray(snapshot?.members) ? snapshot.members : [];
+  const targetMember = detectTargetMember({ query, members, currentUser });
+
   lines.push(isVi ? '[NGỮ CẢNH BẢNG PEERTASK HIỆN TẠI]' : '[CURRENT PEERTASK BOARD CONTEXT]');
 
   if (board) {
@@ -81,7 +216,6 @@ function formatBoardContext({ snapshot, clientContext = {}, language = 'vi' }) {
     }
   }
 
-  const members = Array.isArray(snapshot?.members) ? snapshot.members : [];
   if (members.length > 0) {
     const memberSummary = members
       .slice(0, 12)
@@ -97,40 +231,51 @@ function formatBoardContext({ snapshot, clientContext = {}, language = 'vi' }) {
     lines.push(`- ${isVi ? 'Đang họp/online' : 'Online in room'} (${onlineMembers.length}): ${onlineMembers.join(', ')}`);
   }
 
-  const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
   const counts = { todo: 0, doing: 0, review: 0, done: 0 };
-  for (const t of tasks) {
+  for (const t of rootTasks) {
     const key = counts[t.status] !== undefined ? t.status : 'todo';
     counts[key] += 1;
   }
 
-  if (tasks.length === 0) {
+  if (rootTasks.length === 0) {
     lines.push(
       isVi
-        ? '- Công việc (Kanban): Hiện chưa có task nào trên cả 4 cột (Cần làm: 0, Đang làm: 0, Review: 0, Đã hoàn thành: 0).'
+        ? '- Công việc (Kanban): Hiện có 0 task trên cả 4 cột (Cần làm: 0, Đang làm: 0, Review: 0, Đã hoàn thành: 0).'
         : '- Tasks (Kanban): 0 tasks across all 4 columns (To Do: 0, In Progress: 0, Review: 0, Done: 0).',
     );
   } else {
     lines.push(
       isVi
-        ? `- Tổng quan Kanban (${tasks.length} task): Cần làm: ${counts.todo} | Đang làm: ${counts.doing} | Review: ${counts.review} | Đã hoàn thành: ${counts.done}`
-        : `- Kanban summary (${tasks.length} tasks): To Do: ${counts.todo} | In Progress: ${counts.doing} | Review: ${counts.review} | Done: ${counts.done}`,
+        ? `- Tổng quan Kanban (${rootTasks.length} task): Cần làm: ${counts.todo} | Đang làm: ${counts.doing} | Review: ${counts.review} | Đã hoàn thành: ${counts.done}`
+        : `- Kanban summary (${rootTasks.length} tasks): To Do: ${counts.todo} | In Progress: ${counts.doing} | Review: ${counts.review} | Done: ${counts.done}`,
     );
-    lines.push(isVi ? '- Danh sách task:' : '- Task list:');
-    for (const t of tasks.slice(0, 20)) {
-      const st = statusMap[t.status] || t.status || 'todo';
-      const pr = priorityMap[t.priority] || t.priority || 'medium';
-      const assignees = Array.isArray(t.assignee_names) ? t.assignee_names.filter(Boolean).slice(0, 3).join(', ') : '';
-      const due = formatDate(t.deadline);
-      const meta = [
-        assignees ? `${isVi ? 'Phụ trách' : 'Owner'}: ${clip(assignees, 60)}` : '',
-        due ? `${isVi ? 'Hạn' : 'Due'}: ${due}` : '',
-      ].filter(Boolean).join(', ');
-      const desc = t.description ? ` — ${clip(t.description, 90)}` : '';
-      lines.push(`  • [${st} | ${pr}] ${clip(t.title, 90)}${meta ? ` (${meta})` : ''}${desc}`);
-    }
-    if (tasks.length > 20) {
-      lines.push(isVi ? `  • ...và ${tasks.length - 20} task khác.` : `  • ...and ${tasks.length - 20} more tasks.`);
+
+    if (targetMember) {
+      const personTasks = rootTasks.filter(t => taskMatchesMember(t, targetMember));
+      lines.push(
+        isVi
+          ? `- [TRỌNG TÂM CÂU HỎI — CHỈ LIÊN QUAN ĐẾN: ${targetMember.display_name}] (${personTasks.length} task được giao):`
+          : `- [FOCUSED PERSON FILTER — ONLY FOR: ${targetMember.display_name}] (${personTasks.length} assigned tasks):`,
+      );
+      if (personTasks.length === 0) {
+        lines.push(
+          isVi
+            ? `  • Hiện tại "${targetMember.display_name}" chưa được giao task nào trên bảng này (tổng bảng có ${rootTasks.length} task).`
+            : `  • "${targetMember.display_name}" currently has 0 assigned tasks on this board (${rootTasks.length} total on board).`,
+        );
+      } else {
+        for (const t of personTasks.slice(0, 15)) {
+          lines.push(formatTaskLine(t, { isVi, statusMap, priorityMap }));
+        }
+      }
+    } else {
+      lines.push(isVi ? '- Danh sách task trên bảng:' : '- Board tasks:');
+      for (const t of rootTasks.slice(0, 20)) {
+        lines.push(formatTaskLine(t, { isVi, statusMap, priorityMap }));
+      }
+      if (rootTasks.length > 20) {
+        lines.push(isVi ? `  • ...và ${rootTasks.length - 20} task khác.` : `  • ...and ${rootTasks.length - 20} more tasks.`);
+      }
     }
   }
 
@@ -146,27 +291,35 @@ function formatBoardContext({ snapshot, clientContext = {}, language = 'vi' }) {
     })
     .filter(Boolean);
   if (formattedNotes.length > 0) {
-    lines.push(isVi ? '- Ghi chú thảo luận cuộc họp:' : '- Meeting discussion notes:');
+    lines.push(isVi ? '- Ghi chú thảo luận trên bảng:' : '- Board discussion notes:');
     lines.push(...formattedNotes);
   }
 
-  if (clientContext?.current_plan && typeof clientContext.current_plan === 'object') {
-    const summary = clip(clientContext.current_plan.summary, 220);
-    if (summary) {
-      lines.push(`${isVi ? '- Tóm tắt kế hoạch họp gần nhất' : '- Latest meeting plan summary'}: ${summary}`);
-    }
-  }
-
-  return lines.join('\n');
+  return {
+    text: lines.join('\n'),
+    targetMember,
+    evidence: buildEvidence({ snapshot, targetMember, clientContext, language }),
+  };
 }
 
-async function loadBoardContextText({ boardId, clientContext, language = 'vi' }) {
+async function loadBoardContext({ boardId, clientContext, query = '', currentUser = null, language = 'vi' }) {
   try {
     const snapshot = await fetchBoardSnapshot(boardId);
-    return formatBoardContext({ snapshot, clientContext, language });
+    return formatBoardContext({ snapshot, clientContext, query, currentUser, language });
   } catch {
-    return formatBoardContext({ snapshot: null, clientContext, language });
+    return formatBoardContext({ snapshot: null, clientContext, query, currentUser, language });
   }
 }
 
-module.exports = { fetchBoardSnapshot, formatBoardContext, loadBoardContextText };
+async function loadBoardContextText(params) {
+  const ctx = await loadBoardContext(params);
+  return ctx.text;
+}
+
+module.exports = {
+  fetchBoardSnapshot,
+  formatBoardContext,
+  loadBoardContext,
+  loadBoardContextText,
+  detectTargetMember,
+};

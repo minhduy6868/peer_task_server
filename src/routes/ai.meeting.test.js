@@ -19,6 +19,11 @@ jest.mock('../services/meeting_planner', () => ({
 }));
 jest.mock('../services/meeting_context', () => ({
   loadBoardContextText: jest.fn(async () => '[NGỮ CẢNH BẢNG PEERTASK HIỆN TẠI]\n- Tên bảng: "Demo"'),
+  loadBoardContext: jest.fn(async () => ({
+    text: '[NGỮ CẢNH BẢNG PEERTASK HIỆN TẠI]\n- Tên bảng: "Demo"',
+    targetMember: null,
+    evidence: [],
+  })),
 }));
 
 const aiRoutes = require('./ai');
@@ -110,6 +115,8 @@ test('chat needs board access and sends validated messages', async () => {
     messages: [{ role: 'user', content: 'Bắt đầu thế nào?' }],
     language: 'vi',
     boardContext: '[NGỮ CẢNH BẢNG PEERTASK HIỆN TẠI]\n- Tên bảng: "Demo"',
+    targetMember: null,
+    evidence: [],
   });
 });
 
@@ -125,5 +132,7 @@ test('research is available only after board authorization', async () => {
     language: 'vi',
     research: true,
     boardContext: '[NGỮ CẢNH BẢNG PEERTASK HIỆN TẠI]\n- Tên bảng: "Demo"',
+    targetMember: null,
+    evidence: [],
   });
 });
