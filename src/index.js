@@ -32,6 +32,7 @@ const io = new Server(httpServer, {
 
 // Middleware
 app.use(cors());
+app.use('/uploads', uploadRoutes);
 app.use(express.json({ limit: '256kb' }));
 
 // Routes
@@ -54,7 +55,7 @@ app.use('/tasks', taskRoutes);
 app.use('/operations', operationRoutes);
 app.use('/admin', adminRoutes);
 app.use('/ai', aiRoutes);  // 🤖 AI Proxy: /ai/generate, /ai/tags, /ai/health
-app.use('/uploads', uploadRoutes);
+// /uploads is mounted before global 256kb json parser to allow 8mb image uploads
 // app.use('/migration', migrationRoutes); // Commented out - not needed
 
 app.get('/health', (req, res) => {
