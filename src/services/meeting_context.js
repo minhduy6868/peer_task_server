@@ -15,6 +15,15 @@ function clip(value, max) {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
+function cleanDescription(value, max = 140) {
+  const stripped = String(value || '')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/^\s*-\s*\[[ xX]\]\s*/gm, '• ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return clip(stripped, max);
+}
+
 function normalizeText(value) {
   return String(value || '')
     .normalize('NFD')
@@ -30,6 +39,12 @@ function formatDate(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
   return date.toISOString().slice(0, 10);
+}
+
+function isTaskOverdue(task, todayIso) {
+  if (!task || task.status === 'done') return false;
+  const due = formatDate(task.deadline);
+  return Boolean(due && due < todayIso);
 }
 
 async function fetchBoardSnapshot(boardId) {
@@ -83,7 +98,6 @@ function detectTargetMember({ query, members, currentUser }) {
   const normQuery = normalizeText(query);
   if (!normQuery) return null;
 
-  // Check if user asks about themselves ("tôi cần làm gì", "việc của tôi", "my tasks")
   if (currentUser && /\b(toi|minh|cua toi|cua minh|my tasks|assigned to me)\b/.test(normQuery)) {
     const self = members.find(m => m.id === currentUser.id);
     if (self) return self;
@@ -96,7 +110,6 @@ function detectTargetMember({ query, members, currentUser }) {
     }
   }
 
-  // Match any member by full name, last token (e.g. "Duy" -> "Minh Duy"), or email prefix
   for (const m of members) {
     const full = normalizeText(m.display_name);
     const emailPrefix = normalizeText((m.email || '').split('@')[0]);
@@ -111,6 +124,41 @@ function detectTargetMember({ query, members, currentUser }) {
   return null;
 }
 
+function detectTaskFilters(query) {
+  const q = normalizeText(query);
+  const excludeDone =
+    /(hoan thanh roi thi thoi|bo hoan thanh|khong tinh hoan thanh|chua xong|chua hoan thanh|exclude done|not done|open tasks)/.test(q);
+  const wantTodo = /\b(can lam|todo|to do)\b/.test(q);
+  const wantDoing = /\b(dang lam|in progress|doing)\b/.test(q);
+  const wantReview = /\b(review|kiem thu)\b/.test(q);
+  const wantDone = !excludeDone && /\b(da hoan thanh|hoan thanh|done|completed)\b/.test(q);
+  const wantOverdue = /\b(bi tre|tre han|qua han|cham tien do|overdue|late)\b/.test(q);
+
+  const hasExplicitFilter = excludeDone || wantTodo || wantDoing || wantReview || wantDone || wantOverdue;
+  return { excludeDone, wantTodo, wantDoing, wantReview, wantDone, wantOverdue, hasExplicitFilter };
+}
+
+function filterTasksByIntent(tasks, filters, todayIso) {
+  if (!filters.hasExplicitFilter) return tasks;
+
+  return tasks.filter(task => {
+    if (filters.excludeDone && task.status === 'done') return false;
+
+    const statusMatchers = [];
+    if (filters.wantTodo) statusMatchers.push(task.status === 'todo');
+    if (filters.wantDoing) statusMatchers.push(task.status === 'doing');
+    if (filters.wantReview) statusMatchers.push(task.status === 'review');
+    if (filters.wantDone) statusMatchers.push(task.status === 'done');
+    if (filters.wantOverdue) statusMatchers.push(isTaskOverdue(task, todayIso));
+
+    if (statusMatchers.length === 0) {
+      // Only excludeDone was set
+      return task.status !== 'done';
+    }
+    return statusMatchers.some(Boolean);
+  });
+}
+
 function taskMatchesMember(task, member) {
   if (!member) return false;
   const assignees = Array.isArray(task.assignee_list) ? task.assignee_list : [];
@@ -122,62 +170,67 @@ function taskMatchesMember(task, member) {
   });
 }
 
-function formatTaskLine(task, { isVi, statusMap, priorityMap }) {
+function formatTaskLine(task, { isVi, statusMap, priorityMap, todayIso }) {
   const st = statusMap[task.status] || task.status || 'todo';
   const pr = priorityMap[task.priority] || task.priority || 'medium';
   const assignees = Array.isArray(task.assignee_list)
     ? task.assignee_list.map(a => a?.name).filter(Boolean).slice(0, 4).join(', ')
     : '';
   const due = formatDate(task.deadline);
-  const labels = Array.isArray(task.labels) && task.labels.length > 0
-    ? task.labels.map(l => clip(l, 24)).join(', ')
-    : '';
-  const meta = [
-    assignees ? `${isVi ? 'Phụ trách' : 'Owner'}: ${clip(assignees, 60)}` : (isVi ? 'Chưa phân công' : 'Unassigned'),
-    due ? `${isVi ? 'Hạn' : 'Due'}: ${due}` : '',
-    labels ? `${isVi ? 'Nhãn' : 'Labels'}: ${labels}` : '',
-    task.estimated_hours ? `${task.estimated_hours}h` : '',
-  ].filter(Boolean).join(' · ');
-  const desc = task.description ? ` | ${isVi ? 'Mô tả' : 'Desc'}: ${clip(task.description, 140)}` : '';
-  return `  • [${st} | ${pr}] "${clip(task.title, 90)}" (${meta})${desc}`;
+  const overdue = isTaskOverdue(task, todayIso);
+  const desc = cleanDescription(task.description, 120);
+  const parts = [
+    `${isVi ? 'Tên' : 'Title'}: ${clip(task.title, 90)}`,
+    `${isVi ? 'Trạng thái' : 'Status'}: ${st}`,
+    `${isVi ? 'Ưu tiên' : 'Priority'}: ${pr}`,
+    `${isVi ? 'Phụ trách' : 'Owner'}: ${assignees ? clip(assignees, 60) : (isVi ? 'Chưa phân công' : 'Unassigned')}`,
+  ];
+  if (due) {
+    parts.push(`${isVi ? 'Hạn' : 'Due'}: ${due}${overdue ? (isVi ? ' (QUÁ HẠN)' : ' (OVERDUE)') : ''}`);
+  }
+  if (desc) {
+    parts.push(`${isVi ? 'Chi tiết' : 'Notes'}: ${desc}`);
+  }
+  return `  - ${parts.join(' | ')}`;
 }
 
-function buildEvidence({ snapshot, targetMember, clientContext, language = 'vi' }) {
+function buildEvidence({ snapshot, filteredTasks, clientContext, todayIso, language = 'vi' }) {
   const isVi = language !== 'en';
   const statusMap = STATUS_LABELS[isVi ? 'vi' : 'en'];
   const evidence = [];
   const board = snapshot?.board;
-  const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks.filter(t => !t.parent_id) : [];
+  const allRootTasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks.filter(t => !t.parent_id) : [];
 
   if (board) {
     evidence.push({
       type: 'board',
       label: isVi ? `Bảng: ${clip(board.name, 70)}` : `Board: ${clip(board.name, 70)}`,
       detail: isVi
-        ? `${tasks.length} task · ${(snapshot?.members || []).length} thành viên`
-        : `${tasks.length} tasks · ${(snapshot?.members || []).length} members`,
+        ? `${allRootTasks.length} task · ${(snapshot?.members || []).length} thành viên`
+        : `${allRootTasks.length} tasks · ${(snapshot?.members || []).length} members`,
     });
   }
 
-  const relevantTasks = targetMember
-    ? tasks.filter(t => taskMatchesMember(t, targetMember))
-    : tasks;
-
-  for (const t of relevantTasks.slice(0, 5)) {
+  for (const t of filteredTasks.slice(0, 5)) {
     const st = statusMap[t.status] || t.status || 'todo';
     const assignees = Array.isArray(t.assignee_list)
       ? t.assignee_list.map(a => a?.name).filter(Boolean).join(', ')
       : '';
     const due = formatDate(t.deadline);
+    const overdue = isTaskOverdue(t, todayIso);
     evidence.push({
       type: 'task',
       label: clip(t.title, 65),
-      detail: [st, assignees || null, due ? `Hạn ${due}` : null].filter(Boolean).join(' · '),
+      detail: [
+        st,
+        assignees || null,
+        due ? `${isVi ? 'Hạn' : 'Due'} ${due}${overdue ? (isVi ? ' · Trễ hạn' : ' · Overdue') : ''}` : null,
+      ].filter(Boolean).join(' · '),
     });
   }
 
   const notes = Array.isArray(clientContext?.discussion_notes)
-    ? clientContext.discussion_notes.slice(-3)
+    ? clientContext.discussion_notes.slice(-2)
     : [];
   for (const n of notes) {
     const txt = clip(n?.text || '', 70);
@@ -196,6 +249,7 @@ function formatBoardContext({ snapshot, clientContext = {}, query = '', currentU
   const isVi = language !== 'en';
   const statusMap = STATUS_LABELS[isVi ? 'vi' : 'en'];
   const priorityMap = PRIORITY_LABELS[isVi ? 'vi' : 'en'];
+  const todayIso = new Date().toISOString().slice(0, 10);
   const lines = [];
 
   const board = snapshot?.board;
@@ -203,8 +257,15 @@ function formatBoardContext({ snapshot, clientContext = {}, query = '', currentU
   const rootTasks = allTasks.filter(t => !t.parent_id);
   const members = Array.isArray(snapshot?.members) ? snapshot.members : [];
   const targetMember = detectTargetMember({ query, members, currentUser });
+  const filters = detectTaskFilters(query);
+
+  let scopedTasks = targetMember
+    ? rootTasks.filter(t => taskMatchesMember(t, targetMember))
+    : rootTasks;
+  scopedTasks = filterTasksByIntent(scopedTasks, filters, todayIso);
 
   lines.push(isVi ? '[NGỮ CẢNH BẢNG PEERTASK HIỆN TẠI]' : '[CURRENT PEERTASK BOARD CONTEXT]');
+  lines.push(`- ${isVi ? 'Ngày hôm nay' : 'Today'}: ${todayIso}`);
 
   if (board) {
     if (board.workspace_name) {
@@ -212,7 +273,7 @@ function formatBoardContext({ snapshot, clientContext = {}, query = '', currentU
     }
     lines.push(`- ${isVi ? 'Tên bảng' : 'Board'}: "${clip(board.name, 100)}"`);
     if (board.description && String(board.description).trim()) {
-      lines.push(`- ${isVi ? 'Mô tả bảng' : 'Description'}: ${clip(board.description, 200)}`);
+      lines.push(`- ${isVi ? 'Mô tả bảng' : 'Description'}: ${cleanDescription(board.description, 180)}`);
     }
   }
 
@@ -224,17 +285,12 @@ function formatBoardContext({ snapshot, clientContext = {}, query = '', currentU
     lines.push(`- ${isVi ? 'Thành viên bảng' : 'Board members'} (${members.length}): ${memberSummary}`);
   }
 
-  const onlineMembers = Array.isArray(clientContext?.online_members)
-    ? clientContext.online_members.map(n => clip(n, 40)).filter(Boolean).slice(0, 10)
-    : [];
-  if (onlineMembers.length > 0) {
-    lines.push(`- ${isVi ? 'Đang họp/online' : 'Online in room'} (${onlineMembers.length}): ${onlineMembers.join(', ')}`);
-  }
-
   const counts = { todo: 0, doing: 0, review: 0, done: 0 };
+  let overdueCount = 0;
   for (const t of rootTasks) {
     const key = counts[t.status] !== undefined ? t.status : 'todo';
     counts[key] += 1;
+    if (isTaskOverdue(t, todayIso)) overdueCount += 1;
   }
 
   if (rootTasks.length === 0) {
@@ -246,48 +302,50 @@ function formatBoardContext({ snapshot, clientContext = {}, query = '', currentU
   } else {
     lines.push(
       isVi
-        ? `- Tổng quan Kanban (${rootTasks.length} task): Cần làm: ${counts.todo} | Đang làm: ${counts.doing} | Review: ${counts.review} | Đã hoàn thành: ${counts.done}`
-        : `- Kanban summary (${rootTasks.length} tasks): To Do: ${counts.todo} | In Progress: ${counts.doing} | Review: ${counts.review} | Done: ${counts.done}`,
+        ? `- Tổng quan Kanban (${rootTasks.length} task, ${overdueCount} quá hạn): Cần làm: ${counts.todo} | Đang làm: ${counts.doing} | Review: ${counts.review} | Đã hoàn thành: ${counts.done}`
+        : `- Kanban summary (${rootTasks.length} tasks, ${overdueCount} overdue): To Do: ${counts.todo} | In Progress: ${counts.doing} | Review: ${counts.review} | Done: ${counts.done}`,
     );
 
-    if (targetMember) {
-      const personTasks = rootTasks.filter(t => taskMatchesMember(t, targetMember));
+    const filterLabel = [
+      targetMember ? `${isVi ? 'Thành viên' : 'Member'}: ${targetMember.display_name}` : '',
+      filters.excludeDone ? (isVi ? 'Đã loại bỏ task hoàn thành' : 'Completed tasks excluded') : '',
+      filters.wantOverdue ? (isVi ? 'Bao gồm task quá hạn' : 'Includes overdue tasks') : '',
+      filters.wantTodo ? (isVi ? 'Cần làm' : 'To Do') : '',
+      filters.wantDoing ? (isVi ? 'Đang làm' : 'In Progress') : '',
+      filters.wantReview ? 'Review' : '',
+    ].filter(Boolean).join(', ');
+
+    lines.push(
+      isVi
+        ? `- Danh sách task phù hợp câu hỏi (${scopedTasks.length} task${filterLabel ? ` — ${filterLabel}` : ''}):`
+        : `- Matching tasks (${scopedTasks.length} tasks${filterLabel ? ` — ${filterLabel}` : ''}):`,
+    );
+
+    if (scopedTasks.length === 0) {
       lines.push(
         isVi
-          ? `- [TRỌNG TÂM CÂU HỎI — CHỈ LIÊN QUAN ĐẾN: ${targetMember.display_name}] (${personTasks.length} task được giao):`
-          : `- [FOCUSED PERSON FILTER — ONLY FOR: ${targetMember.display_name}] (${personTasks.length} assigned tasks):`,
+          ? '  - Không có task nào khớp điều kiện đang hỏi.'
+          : '  - No tasks match the requested criteria.',
       );
-      if (personTasks.length === 0) {
-        lines.push(
-          isVi
-            ? `  • Hiện tại "${targetMember.display_name}" chưa được giao task nào trên bảng này (tổng bảng có ${rootTasks.length} task).`
-            : `  • "${targetMember.display_name}" currently has 0 assigned tasks on this board (${rootTasks.length} total on board).`,
-        );
-      } else {
-        for (const t of personTasks.slice(0, 15)) {
-          lines.push(formatTaskLine(t, { isVi, statusMap, priorityMap }));
-        }
-      }
     } else {
-      lines.push(isVi ? '- Danh sách task trên bảng:' : '- Board tasks:');
-      for (const t of rootTasks.slice(0, 20)) {
-        lines.push(formatTaskLine(t, { isVi, statusMap, priorityMap }));
+      for (const t of scopedTasks.slice(0, 15)) {
+        lines.push(formatTaskLine(t, { isVi, statusMap, priorityMap, todayIso }));
       }
-      if (rootTasks.length > 20) {
-        lines.push(isVi ? `  • ...và ${rootTasks.length - 20} task khác.` : `  • ...and ${rootTasks.length - 20} more tasks.`);
+      if (scopedTasks.length > 15) {
+        lines.push(isVi ? `  - ...và ${scopedTasks.length - 15} task khác.` : `  - ...and ${scopedTasks.length - 15} more tasks.`);
       }
     }
   }
 
   const notes = Array.isArray(clientContext?.discussion_notes)
-    ? clientContext.discussion_notes.slice(-10)
+    ? clientContext.discussion_notes.slice(-6)
     : [];
   const formattedNotes = notes
     .map(n => {
       const author = clip(n?.authorName || n?.author || '', 30);
-      const text = clip(n?.text || '', 140);
+      const text = clip(n?.text || '', 120);
       if (!text) return '';
-      return author ? `  • ${author}: ${text}` : `  • ${text}`;
+      return author ? `  - ${author}: ${text}` : `  - ${text}`;
     })
     .filter(Boolean);
   if (formattedNotes.length > 0) {
@@ -298,7 +356,8 @@ function formatBoardContext({ snapshot, clientContext = {}, query = '', currentU
   return {
     text: lines.join('\n'),
     targetMember,
-    evidence: buildEvidence({ snapshot, targetMember, clientContext, language }),
+    filters,
+    evidence: buildEvidence({ snapshot, filteredTasks: scopedTasks, clientContext, todayIso, language }),
   };
 }
 
@@ -322,4 +381,6 @@ module.exports = {
   loadBoardContext,
   loadBoardContextText,
   detectTargetMember,
+  detectTaskFilters,
+  cleanDescription,
 };
