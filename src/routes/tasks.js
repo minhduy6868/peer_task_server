@@ -15,10 +15,17 @@ function cleanAttachments(list) {
     throw new AppError(`attachments must be an array of at most ${MAX_ATTACHMENTS}`, 400, 'VALIDATION_ERROR');
   }
   const cloud = process.env.CLOUDINARY_CLOUD_NAME;
+  const publicApi = (process.env.PUBLIC_API_URL || 'https://api.peertask.24now.space').replace(/\/+$/, '');
   return list.map((item) => {
-    const url = typeof item?.url === 'string' ? item.url : '';
-    if (!cloud || !url.startsWith(`https://res.cloudinary.com/${cloud}/`)) {
-      throw new AppError('Attachments must be images uploaded to Cloudinary', 400, 'VALIDATION_ERROR');
+    const url = typeof item?.url === 'string' ? item.url.trim() : '';
+    const isPeerTaskUpload =
+      url.startsWith(`${publicApi}/uploads/files/`) ||
+      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/uploads\/files\/[0-9a-f-]+$/i.test(url);
+    const isCloudinary =
+      (cloud && url.startsWith(`https://res.cloudinary.com/${cloud}/`)) ||
+      url.startsWith('https://res.cloudinary.com/');
+    if (!isPeerTaskUpload && !isCloudinary) {
+      throw new AppError('Attachments must be uploaded via PeerTask or Cloudinary', 400, 'VALIDATION_ERROR');
     }
     return {
       url,

@@ -14,7 +14,7 @@ const ALLOWED_MIME_TYPES = new Set([
   'image/webp',
   'image/gif',
 ]);
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_IMAGE_BYTES = 12 * 1024 * 1024; // 12 MB
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 let tableReadyPromise = null;
@@ -95,7 +95,7 @@ router.get('/files/:id', asyncHandler(async (req, res) => {
 router.post(
   '/image',
   authenticateToken,
-  express.json({ limit: '8mb' }),
+  express.json({ limit: '20mb' }),
   asyncHandler(async (req, res) => {
     const folder = req.body?.folder ?? 'task-attachments';
     if (!FOLDERS.has(folder)) {
